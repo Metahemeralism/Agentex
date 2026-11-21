@@ -1,0 +1,16 @@
+% AgenTeX square icon (the plugin listing icon, .claude-plugin/icon.png): the wordmark stacked,
+% "Agen" over the real \TeX logo, on the wordmark's dark card. Full-bleed square, no rounded corners:
+% listing sites apply their own mask.
+% Build: tectonic agentex-icon.tex && pdftoppm -png -singlefile -scale-to 1024 agentex-icon.pdf ../../.claude-plugin/icon
+\documentclass[border=0pt]{standalone}
+\usepackage{tikz}
+\usepackage{montserrat}
+\definecolor{agen}{HTML}{56B4E9}
+\definecolor{card}{HTML}{0D1117}
+\begin{document}
+\begin{tikzpicture}
+  \fill[card] (0,0) rectangle (200pt,200pt);
+  \node[anchor=base] at (100pt,121pt) {\fontsize{62}{62}\selectfont\sffamily\fontseries{sb}\selectfont\color{agen}Agen};
+  \node[anchor=base] at (100pt,51pt) {\fontsize{78}{78}\selectfont\rmfamily\mdseries\color{white}\TeX};
+\end{tikzpicture}
+\end{document}
