@@ -35,7 +35,9 @@ SKIP_ARG_CMDS = {'label', 'ref', 'cref', 'Cref', 'eqref', 'autoref', 'pageref', 
                  'cite', 'citep', 'citet', 'parencite', 'textcite', 'autocite', 'nocite', 'resizebox', 'scalebox',
                  'rule', 'raisebox', 'multicolumn', 'cmidrule', 'arraystretch', 'pgfplotsset', 'tikzset', 'color'}
 SKIP_ENVS = ('tikzpicture', 'axis', 'verbatim', 'lstlisting', 'minted', 'filecontents', 'comment', 'tikzcd')
-NUMBER = re.compile(r'(?<![\w.])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\d+)(?![\w])')
+NUMBER = re.compile(r'(?<![\w.])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\d+)'
+                    r'(?:([kKMB])|[ ~](thousand|million|billion)\b)?(?![\w])')  # 11.2M, 7B, 1.2 million
+SCALE = {'k': 1e3, 'K': 1e3, 'thousand': 1e3, 'M': 1e6, 'million': 1e6, 'B': 1e9, 'billion': 1e9}
 UNIT_AFTER = re.compile(r'\s*(?:pt|cm|mm|in|em|ex|bp|pc|sp|mu)\b|\s*\\(?:line|text|column|paper)width|\s*\\(?:textheight|baselineskip)')
 PERCENT_AFTER = re.compile(r'\s*\\%|\s*\\(?:percent|unit\{\\percent\})')
 
@@ -48,6 +50,14 @@ def sha(path):
         for chunk in iter(lambda: f.read(1 << 20), b''):
             h.update(chunk)
     return h.hexdigest()
+
+
+def git_out(cwd, *args):
+    try:
+        r = subprocess.run(['git', *args], cwd=cwd, capture_output=True, text=True, timeout=10)
+        return r.stdout if r.returncode == 0 else ''
+    except (OSError, subprocess.SubprocessError):
+        return ''
 
 
 def git_commit(cwd):
@@ -251,31 +261,35 @@ def maskable(text):
 
 
 def numbers_in(text):
-    """Yield (line, token, value, decimals, percent) for each number that could be a reported result."""
+    """Yield (line, token, value, decimals, percent, scale) for each number that could be a reported result;
+    scale is 1e6 for 11.2M (value 11.2)."""
     masked = maskable(text)
     for m in NUMBER.finditer(masked):
-        tok = m[1]
+        tok, scale = m[1], SCALE.get(m[2] or m[3], 1)
         if UNIT_AFTER.match(masked, m.end()):
             continue
         val = float(tok.replace(',', ''))
         decimals = len(tok.split('.')[1]) if '.' in tok else 0
-        if decimals == 0 and (val < 100 or 1900 <= val <= 2099):
+        if decimals == 0 and (val * scale < 100 or scale == 1 and 1900 <= val <= 2099):
             continue  # small counts, section numbers, years
         if len(tok.replace(',', '').replace('.', '').lstrip('0')) < 2:
             continue  # one significant digit (0.3, 0.05) matches too many values to mean anything
-        yield masked.count('\n', 0, m.start()) + 1, tok, val, decimals, bool(PERCENT_AFTER.match(masked, m.end()))
+        yield (masked.count('\n', 0, m.start()) + 1, m[0], val, decimals, bool(PERCENT_AFTER.match(masked, m.end())),
+               scale)
 
 
-def matches(val, decimals, registry):
-    """Registry keys whose value displays as `val` at this precision (directly or as a percentage)."""
+def matches(val, decimals, registry, scale=1):
+    """Registry keys whose value displays as `val` at this precision (directly, as a percentage, or
+    divided by `scale` for 11.2M)."""
+    forms = ((1, ''), (100, ' (x100)')) if scale == 1 else ((1 / scale, f' (/{scale:.0f})'),)
     hits = []
     for key, s in registry.items():
         try:
             v = float(s)
         except ValueError:
             continue
-        for scale, how in ((1, ''), (100, ' (x100)')):
-            if round(v * scale, decimals) == val:
+        for factor, how in forms:
+            if round(v * factor, decimals) == val:
                 hits.append(key + how)
                 break
     return hits
@@ -288,14 +302,63 @@ def find_registry(paper):
     return None
 
 
-def audit(paper, registry_path=None, max_ambiguous=3):
+def find_results(paper):
+    """A results/ folder of JSON in, beside or above the paper (shortcut: only that name; --results for others)."""
+    paper = Path(paper).resolve()
+    for d in (paper / 'results', paper.parent / 'results', project_root(paper) / 'results'):
+        if d.is_dir() and any(d.rglob('*.json')):
+            return d
+    return None
+
+
+def json_values(files, decimals=4):
+    values = {}
+    for f in files:
+        try:
+            data = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        values.update({k: s for k, v in flatten(data, f.stem) if (s := fmt(v, decimals)) is not None})
+    return values
+
+
+def committed_values(files):
+    """{key: [values]} from the last 10 commits of each results file: a number that went stale before
+    the registry existed (or without one) is still caught."""
+    past = {}
+    for f in map(Path, files):
+        for rev in git_out(f.parent, 'log', '-n', '10', '--format=%H', '--', f.name).split():
+            try:
+                data = json.loads(git_out(f.parent, 'show', f'{rev}:./{f.name}'))
+            except ValueError:
+                continue
+            for k, v in flatten(data, f.stem):
+                s = fmt(v, 4)
+                if s is not None and s not in past.setdefault(k, []):
+                    past[k].append(s)
+    return past
+
+
+def audit(paper, registry_path=None, max_ambiguous=3, results=None):
+    """-> (source, findings). source is the registry .tex, else the results folder audited directly, else None."""
     paper = Path(paper)
     registry_path = Path(registry_path) if registry_path else find_registry(paper)
-    registry = dict(REG_DEF.findall(registry_path.read_text())) if registry_path else {}
-    try:
-        history = json.loads((registry_path.parent / '.agentex' / 'results-history.json').read_text()) if registry_path else {}
-    except (OSError, ValueError):
-        history = {}
+    history = {}
+    if registry_path:
+        text = registry_path.read_text()
+        registry = dict(REG_DEF.findall(text))
+        sources = [registry_path.parent / s for s in re.findall(r'^% source: (.+?)  sha256:', text, re.M)]
+        try:
+            history = json.loads((registry_path.parent / '.agentex' / 'results-history.json').read_text())
+        except (OSError, ValueError):
+            pass
+    else:
+        registry_path = Path(results) if results else find_results(paper)
+        # shortcut: files over 1 MB are taken for logs, not result summaries; pass them to `build` to include them
+        sources = [f for f in json_files([registry_path]) if f.stat().st_size < 1 << 20] if registry_path else []
+        registry = json_values(sources)
+    for k, vs in committed_values(sources).items():
+        history[k] = history.get(k, []) + [v for v in vs if v not in history.get(k, [])]
     # every past value of every key (a number two reruns old is still stale)
     old_values = {f'{k}@old{i}': v for k, vs in history.items() for i, v in enumerate(vs) if v != registry.get(k)}
     findings = []
@@ -309,14 +372,16 @@ def audit(paper, registry_path=None, max_ambiguous=3):
         for m in RES_USE.finditer(re.sub(r'(?<!\\)%.*', '', text)):
             if m[1] not in registry:
                 findings.append(('UNDEFINED', rel, text.count('\n', 0, m.start()) + 1, m[1], 'not in the registry'))
-        for line, tok, val, dec, pct in numbers_in(text):
-            cur = matches(val, dec, registry)
+        for line, tok, val, dec, pct, scale in numbers_in(text):
+            cur = matches(val, dec, registry, scale)
             if cur and len(cur) <= max_ambiguous:
                 macro = 'respct' if '(x100)' in cur[0] else 'res'
-                hint = f'\\num[round-mode=places,round-precision={dec}]{{\\{macro}{{{cur[0].split(" ")[0]}}}}}'
+                key = cur[0].split(' ')[0]
+                value = f'\\{macro}{{{key}}}' if scale == 1 else f'\\fpeval{{\\res{{{key}}}/{scale:.0f}}}'
+                hint = f'\\num[round-mode=places,round-precision={dec}]{{{value}}}' + re.sub(r'^[\d,.]+', '', tok)  # keep the M / million
                 findings.append(('HARD-CODED', rel, line, tok, f'= {", ".join(cur)}; use {hint}'))
                 continue
-            old = list(dict.fromkeys(re.sub(r'@old\d+$', '', k.split(' ')[0]) for k in matches(val, dec, old_values)))
+            old = list(dict.fromkeys(re.sub(r'@old\d+$', '', k.split(' ')[0]) for k in matches(val, dec, old_values, scale)))
             if old and not cur:
                 now = ', '.join(f'{k}={registry.get(k, "?")}' for k in old[:3])
                 findings.append(('STALE', rel, line, tok, f'matches an OLD value of {", ".join(old[:3])}; current: {now}'))
@@ -482,6 +547,7 @@ def main(argv=None):
     a = sub.add_parser('audit')
     a.add_argument('paper')
     a.add_argument('--registry')
+    a.add_argument('--results', help='results JSON folder to audit against when there is no registry (default: results/)')
     t = sub.add_parser('table')
     t.add_argument('csv')
     t.add_argument('-o', '--out', required=True)
@@ -505,20 +571,26 @@ def main(argv=None):
             print('run `results.py audit` to find stale numbers typed into the paper')
         return 0
     if args.cmd == 'audit':
-        reg, findings = audit(args.paper, args.registry)
+        reg, findings = audit(args.paper, args.registry, results=args.results)
         if not reg:
-            print('no registry found (a .tex containing \\@namedef{agx@res@...}); run `results.py build` first')
+            print('numbers NOT checked: no registry (`results.py build`) and no results/ folder of JSON (pass --results DIR)')
+        elif reg.suffix != '.tex':
+            reg = Path(os.path.relpath(reg))
+            print(f'no registry yet, so checked against {reg}/ directly. To make numbers update themselves: '
+                  f'`results.py build {reg} -o {os.path.relpath(args.paper)}/results.tex`, \\input it in the preamble, '
+                  'then use the suggested \\res macros')
         for kind, f, line, tok, msg in sorted(findings, key=lambda x: ('STALE', 'UNDEFINED', 'HARD-CODED').index(x[0])):
             print(f'{kind:10s} {f}:{line}  {tok}  {msg}')
         counts = {k: sum(x[0] == k for x in findings) for k in ('STALE', 'UNDEFINED', 'HARD-CODED')}
         summary = ' · '.join(f'{k.lower()} {n}' for k, n in counts.items())
-        print(summary + (f'  (registry: {reg})' if reg else ''))
+        print(summary + (f'  ({"registry" if reg.suffix == ".tex" else "checked against"}: {reg})' if reg else ''))
         root = project_root(args.paper)
-        write_status(root, 'numbers', 'fail' if counts['STALE'] or counts['UNDEFINED'] else 'warn' if findings else 'ok',
-                     summary if reg else 'no registry found: run results.py build', {k.lower(): n for k, n in counts.items()},
+        level = 'fail' if counts['STALE'] or counts['UNDEFINED'] else 'warn' if findings or not reg else 'ok'
+        write_status(root, 'numbers', level,  # never "ok" for numbers that were not checked
+                     summary if reg else 'not checked: no results registry or results/ folder', {k.lower(): n for k, n in counts.items()},
                      [(f'{os.path.relpath(Path(args.paper).resolve() / f, root)}:{line}', f'{kind} {tok}: {msg}')
                       for kind, f, line, tok, msg in findings])
-        return 1 if findings else 0
+        return 1 if findings else 0 if reg else 2  # 2: nothing to check against (callers show it as skipped)
     if args.cmd == 'table':
         split = lambda s: {x.strip() for x in s.split(',') if x.strip()}
         table(args.csv, args.out, args.decimals, split(args.bold_max), split(args.bold_min), args.pm)

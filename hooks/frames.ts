@@ -33,6 +33,7 @@ const LABELS: [RegExp, string][] = [
   [/diagram_ideas\.py/, 'reading your code for diagram ideas'],
   [/related\.py/, 'searching prior work'],
   [/overlap\.py/, 'screening for overlap'],
+  [/latex-[\w-]+\/scripts\/check\.py/, 'running the quick checks'],
   [/check_refs\.py/, 'checking references'],
   [/texmap\.py/, 'mapping the project'],
   [/texstats\.py/, 'counting words'],

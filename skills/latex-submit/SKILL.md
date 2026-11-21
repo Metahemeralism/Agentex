@@ -7,6 +7,10 @@ description: "Pre-submission gate: will this paper be desk-rejected? Checks the 
 
 Desk rejections are mechanical: a page over the limit, a tweaked style file, a name in the PDF metadata, a missing checklist, an undisclosed LLM, a fabricated reference. ICLR 2026 desk-rejected papers for hallucinated references and for undisclosed LLM use. One deterministic command catches these before the deadline.
 
+## Everyday checks
+
+`python3 <skill>/scripts/check.py` (from the project root; `/agentex:check` runs it) runs the cheap offline checks in one go: numbers, stale figures, labels, undisclosed settings, figures and the claim and issue ledgers. It finds the main document and the code itself and exits 1 on any finding. Use it while writing; the gate below is for the week of the deadline.
+
 ## Workflow
 
 1. **Pick the venue file.** `python3 <skill>/scripts/preflight.py --venue list` shows the rules files in `<skill>/venues/` and the date each was checked. **Rules change every year**: if `checked` is older than the current call for papers, or the venue is missing, open the official call and update or add a file (below) before trusting a PASS. The script warns when rules are older than 180 days.

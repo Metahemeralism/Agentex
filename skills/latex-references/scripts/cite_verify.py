@@ -541,7 +541,8 @@ def classify(e, L):
         return {'status': 'bad-doi', 'message': note + '; no match by title either', 'record': None}
     if e['type'] not in CHECKABLE:
         return {'status': 'unverifiable', 'message': f'@{e["type"]} not indexed in dblp/Crossref/OpenAlex: check by hand', 'record': None}
-    return {'status': 'not-found', 'message': 'no match in dblp, Crossref or OpenAlex: likely fabricated, check by hand', 'record': None}
+    asked = [s for s in ('dblp', 'Crossref', 'OpenAlex') if s.lower() not in getattr(L, 'down', ())]
+    return {'status': 'not-found', 'message': f'no match in {", ".join(asked)}: likely fabricated, check by hand', 'record': None}
 
 
 def duplicates(entries):
