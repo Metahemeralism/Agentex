@@ -1,6 +1,7 @@
 """Run: python3 -m unittest discover skills/latex-results-sync/scripts"""
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -128,6 +129,36 @@ class SyncTest(unittest.TestCase):
         self.assertGreaterEqual(rec['seconds'], 0)
         self.assertEqual(rec['host']['gpus'], ['NVIDIA A100-SXM4-80GB, 81920 MiB'])
         self.assertEqual(rec['host']['cpus'], os.cpu_count())
+
+    def test_audit_reads_scaled_numbers(self):
+        self.write_results(0.8731)
+        build([self.root / 'results'], self.reg)
+        (self.root / 'paper' / 'main.tex').write_text(
+            'The model has 11.2M parameters, i.e.\\ 11.17~million.\n'
+            'At 300K and 64k tokens nothing matches; 10MB is a size.\n')
+        _, f = audit(self.root / 'paper')
+        got = {(line, tok): msg for k, _, line, tok, msg in f if k == 'HARD-CODED'}
+        self.assertEqual(set(got), {(1, '11.2M'), (1, '11.17~million')})
+        self.assertIn('\\fpeval{\\res{resnet.params}/1000000}}M', got[(1, '11.2M')])
+
+    def test_audit_without_registry_uses_results_folder_and_git_history(self):
+        git = lambda *a: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *a], cwd=self.root,
+                                        capture_output=True, check=True)
+        git('init', '-q')
+        self.write_results(0.8731)
+        git('add', '-A')
+        git('commit', '-qm', 'first run')
+        self.write_results(0.8691)                           # rerun, never built into a registry
+        (self.root / 'paper' / 'main.tex').write_text('Abstract: 87.3\\% accuracy.\nTable: 86.9\\%.\n')
+        src, f = audit(self.root / 'paper')
+        self.assertEqual(src, (self.root / 'results').resolve())
+        kinds = {(k, line, tok) for k, _, line, tok, _ in f}
+        self.assertEqual(kinds, {('STALE', 1, '87.3'), ('HARD-CODED', 2, '86.9')})
+
+        (self.root / 'results' / 'resnet.json').unlink()      # nothing to check against: never "ok"
+        self.assertEqual(main(['audit', str(self.root / 'paper')]), 2)
+        st = json.loads((self.root / '.agentex' / 'status' / 'numbers.json').read_text())
+        self.assertEqual(st['status'], 'warn')
 
     def test_audit_writes_status(self):
         self.write_results(0.8731)

@@ -97,7 +97,10 @@ class CompileLoopTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn('NEW since last build: undefined citation: new2024', msg)
 
-        self.log = '! Undefined control sequence.\nl.3 \\foo'
+        self.log = "! Undefined control sequence.\nl.3 \\foo\nLaTeX Warning: Citation `cascade' on page 1 undefined on input line 5."
+        code, msg = self.stop()
+        self.assertNotIn('NEW since', msg)  # BibTeX never ran after the error: not a new problem
+        self.assertNotIn('undefined citation: cascade', compile_loop.load_state(self.root)['problems']['main.tex'])
         for attempt in range(1, 4):
             self.touch()
             self.assertEqual(self.stop(active=attempt > 1)[0], 2)

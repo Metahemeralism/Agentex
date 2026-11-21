@@ -39,7 +39,8 @@ python3 scripts/results.py make                   # rerun producers of stale out
 python3 scripts/results.py audit paper/           # STALE / UNDEFINED / HARD-CODED numbers with file:line
 ```
 
-- **STALE:** the number equals a *previous* value of a registry key (history is kept across rebuilds), which is exactly the leftover 87.3. Highest priority.
+- **STALE:** the number equals a *previous* value of a result: from the registry's history (kept across rebuilds) or from the last 10 commits of the result JSON. That is exactly the leftover 87.3. Highest priority.
+- **No registry yet** (an existing paper): `audit` checks the paper straight against a `results/` folder of JSON (`--results DIR` for another name), with git history for STALE, and says so. With neither, it exits 2 and reports *not checked*, never a pass. Offer the setup above once the author has seen what it finds.
 - **HARD-CODED:** the number equals a current value. The suggested `\res`/`\respct` replacement is given; show it to the author as a diff before applying.
 - **UNDEFINED:** `\res{key}` with no such key, usually a renamed experiment.
 - **`stale` statuses:** MODIFIED means an output was edited by hand after its script made it; NO-SOURCE means the paper includes a figure no manifest entry produces. Ask where it came from.

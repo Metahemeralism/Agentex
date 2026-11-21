@@ -17,7 +17,7 @@ Submission gate · verified citations · numbers that can't go stale · paper �
 
 AgenTeX is a Claude Code plugin for researchers and students whose results live in code and whose papers live in LaTeX. It works where editor-based assistants can't: next to your code, data and git history, with a shell. Deterministic scripts make the final calls, so the paper can't drift from the code, can't cite work that doesn't exist or was retracted, and can't get desk-rejected for a problem that could have been fixed.
 
-The same checks also work for posters, theses, CVs and exams. Prose polishing and in-editor drafting are deliberately out of scope, because editor tools such as Overleaf's AI features and OpenAI Prism already cover them.
+Prose polishing and in-editor drafting are deliberately out of scope, because editor tools such as Overleaf's AI features and OpenAI Prism already cover them.
 
 ## Why
 
@@ -32,25 +32,33 @@ The same checks also work for posters, theses, CVs and exams. Prose polishing an
 
 **How it works.** Every check that can be computed is a standard-library Python script. It prints a short digest with `file:line` locations, returns a meaningful exit code and writes `.agentex/status/<tool>.json`. The LLM organises the work and explains the results. Corrections to references, numbers, claims and alt text arrive as suggestions or diffs, and nothing is applied silently.
 
-## Use it: workflows
+## First five minutes
 
-Type the prompts in Claude Code. The **Underneath** notes say which skill and script do the work. Every script path is relative to `skills/`.
-
-### Starting a paper from a repo
+[Install](#install), restart Claude Code in the repo that holds your code and your paper, and type:
 
 ```text
-> Start a NeurIPS paper for this repo, double-blind.
-> Suggest diagrams for this repo.
-> Draw the model in src/model.py as a TikZ figure with tensor shapes.
-> Write the loss in src/train.py as an equation and add it to the notation table.
-> Make results/main.csv into a table with the best numbers in bold.
+/agentex:check
 ```
 
-**Underneath:**
-- `latex-project` asks for the venue, layout, length and review mode, then copies in a skeleton that compiles as-is.
-- `latex-tikz/scripts/diagram_ideas.py` reads the code and offers high-level and component figures with `file:line` evidence. The agent starts from one of 12 tested patterns and looks at a rendered preview before handing it over.
-- `latex-math` builds a symbol map and checks shapes and indices against the implementation.
-- `latex-results-sync/scripts/results.py table` writes the booktabs table, and `latex-tables-figures/scripts/mplstyle.py` writes a matplotlib style sized to the paper's measured `\columnwidth`.
+It needs no setup and changes nothing. On a paper you already have, it reports each finding with `file:line`: numbers that no longer match `results/*.json` (with the file's git history, it also catches values from earlier runs), undefined references, and hyperparameters the paper gets wrong or never mentions. Then:
+
+```text
+> Verify every citation in the paper.     (online, about a second per entry, cached)
+/agentex:preflight neurips-2026           (the desk-rejection gate, for the week of the deadline)
+```
+
+After that, the cite guard and the compile loop run by themselves.
+
+## The four core loops
+
+These are what AgenTeX is for. Type the prompts in Claude Code. The **Underneath** notes say which skill and script do the work, and every script path is relative to `skills/`.
+
+| Loop | When | What it catches |
+|---|---|---|
+| [While you write](#while-you-write-automatic) | every turn, without being asked | citations of unverified or retracted work; a build the agent broke |
+| [Citing](#citing) | adding or checking references | fabricated, wrong or retracted entries, checked against five databases; claims the cited abstract doesn't support |
+| [After you rerun](#after-you-rerun-experiments) | new results | stale numbers, stale figures, settings the paper misstates or never mentions |
+| [Before you submit](#before-you-submit) | the week of the deadline | the venue's desk-rejection rules, in one gate |
 
 ### While you write (automatic)
 
@@ -117,6 +125,8 @@ Three hooks run without being asked:
 - `latex-review` writes a venue-style review or a 3-reviewer panel. Its self-review loop keeps an issue ledger (`issues.py`), runs a guard after each edit (build, refs, results audit, frozen claims) and stops by a computed rule, at most 3 rounds. The design follows *PaperJury* ([arXiv:2606.16322](https://arxiv.org/abs/2606.16322)), which argues that stopping and safety logic belong in deterministic orchestration rather than in a model's judgement.
 - `latex-research-check/scripts/related.py` finds the closest prior work, and `latex-plagiarism-check/scripts/overlap.py` screens for overlapping text.
 
+## More workflows
+
 ### Reviews came back
 
 ```text
@@ -158,6 +168,22 @@ Three hooks run without being asked:
 - `html_check.py main.tex` checks readiness for arXiv's HTML version against a snapshot of the 720 package and class bindings of arXiv's converter (latexml-oxide). It also flags missing alt text and visual-only markup.
 - `latex-debug/scripts/build.py main.tex --tagged en` builds a PDF/UA-2 tagged PDF with LuaLaTeX, and `--pdfa` builds a PDF/A-2b copy.
 
+### Starting a paper from a repo
+
+```text
+> Start a NeurIPS paper for this repo, double-blind.
+> Suggest diagrams for this repo.
+> Draw the model in src/model.py as a TikZ figure with tensor shapes.
+> Write the loss in src/train.py as an equation and add it to the notation table.
+> Make results/main.csv into a table with the best numbers in bold.
+```
+
+**Underneath:**
+- `latex-project` asks for the venue, layout, length and review mode, then copies in a skeleton that compiles as-is.
+- `latex-tikz/scripts/diagram_ideas.py` reads the code and offers high-level and component figures with `file:line` evidence. The agent starts from one of 12 tested patterns and looks at a rendered preview before handing it over.
+- `latex-math` builds a symbol map and checks shapes and indices against the implementation.
+- `latex-results-sync/scripts/results.py table` writes the booktabs table, and `latex-tables-figures/scripts/mplstyle.py` writes a matplotlib style sized to the paper's measured `\columnwidth`.
+
 ### Beyond the paper: talks, posters, CVs, theses, exams
 
 ```text
@@ -180,7 +206,7 @@ Three hooks run without being asked:
 | | |
 |---|---|
 | `/agentex` | Opens the **Paper health** pane. Each check gets one row, worst first, with its age, and results older than your last LaTeX edit are marked stale. Press Enter on a row to see its `file:line` items. `c` runs the cheap checks, `h` asks what to fix next, and checks that have never run are listed. |
-| `/agentex:check` | Runs the quick offline checks (numbers, stale figures, refs, settings, claims, figures, open issues) and changes nothing. |
+| `/agentex:check` | Runs `check.py`: the quick offline checks (numbers, stale figures, refs, settings, claims, figures, open issues) in one deterministic pass. It changes nothing. |
 | `/agentex:health` | Summarises the latest results and names the one thing to fix or run next. It re-runs nothing. |
 | `/agentex:preflight <venue>` | Runs the submission gate (`list` shows the venues). |
 
@@ -292,6 +318,7 @@ Paths are relative to `skills/`. Exit codes are meaningful, so the scripts can g
 | Script | Does |
 |---|---|
 | `latex-submit/scripts/preflight.py main.tex --venue neurips-2026 [--mode camera-ready]` | Submission gate; `--venue list` shows rule files and checked dates. Exits 1 on any FAIL |
+| `latex-submit/scripts/check.py [project]` | The cheap offline checks in one pass, finding the paper and code itself. Exits 1 on any finding |
 | `latex-submit/scripts/disclosure.py paper/` | Draft LLM-use disclosure from the activity log and git history |
 | `latex-references/scripts/cite_verify.py paper/ [--suggest]` | Verify cited entries. Exits 1 on fabricated, mismatched, retracted or duplicate entries |
 | `latex-references/scripts/cite_claims.py extract\|next\|record\|report` | Does each cited abstract support its sentence? |
@@ -337,7 +364,7 @@ The techniques come from auditing the [ponytail](https://github.com/DietrichGebe
   - A claim verdict is the model's judgement, recorded with its evidence.
   - `cite_claims.py` only compares against abstracts, so *not-in-abstract* means "check the full text", not "wrong".
 - **Citation checks** depend on public APIs. dblp currently puts scripted clients behind a bot check (AgenTeX skips it automatically), and Semantic Scholar rate-limits anonymous use. *not-found* means no database knows the entry, so check by hand before calling it fabricated. Retraction checks need a DOI registered with Crossref, so arXiv-only entries aren't checked for withdrawal.
-- **The results audit** reads LaTeX structure rather than running a regex over raw text, but it is still heuristic. It refuses to guess when a number matches more than 3 results.
+- **The results audit** reads LaTeX structure rather than running a regex over raw text, but it is still heuristic. It refuses to guess when a number matches more than 3 results. Without a registry it only knows a folder named `results/` (or `--results DIR`), skips JSON files over 1 MB, and finds earlier values only for result files committed to git.
 - **Reproduction:** `repro.py smoke` tests HEAD, not uncommitted edits. PDFs and PNGs often differ only by embedded timestamps. `make` and `smoke` run the manifest's commands in your shell, so only run manifests you wrote or reviewed.
 - **The LLM-use disclosure** is a draft. The activity log only sees edits made after the plugin was installed.
 - **Overlap screening** is not iThenticate: it only sees sources it can read. AgenTeX offers no "AI-text detection", because such detectors are unreliable.

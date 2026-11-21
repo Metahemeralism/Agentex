@@ -108,8 +108,10 @@ def run(root, init=False, stop_hook_active=False, build_fn=build):
             continue
         report, has_errors = digest(log)
         rel = str(m.relative_to(root))
-        problems[rel] = sorted(problems_of(report))
-        new = set(problems[rel]) - set(state.get('problems', {}).get(rel, []))
+        found = sorted(problems_of(report))
+        new = set() if has_errors else set(found) - set(state.get('problems', {}).get(rel, []))
+        if not has_errors:  # an errored build skips BibTeX and later passes: its undefined refs are cascades
+            problems[rel] = found
         if has_errors or (new and rel in state.get('problems', {})):  # first build only sets the baseline
             blocking = True
             reports.append(f'== {rel}\n{report}' + (f'\nNEW since last build: {"; ".join(sorted(new))}' if new else ''))

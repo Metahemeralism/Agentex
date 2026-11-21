@@ -59,10 +59,10 @@ wait "$pid"
 status=$?
 if (( status == 0 )); then
   if (( animate )); then
-    draw 7 1 "${BOLD}installed ${TICK}${OFF}" "restart Claude Code, then try: suggest diagrams for this repo"
+    draw 7 1 "${BOLD}installed ${TICK}${OFF}" "restart Claude Code, then try: /agentex:check in your paper's repo"
     printf '\033[2B'
   else
-    echo "AgenTeX installed. Restart Claude Code, then try: suggest diagrams for this repo"
+    echo "AgenTeX installed. Restart Claude Code, then try: /agentex:check in your paper's repo"
   fi
 else
   (( animate )) && { draw 7 1 "install failed" ""; printf '\033[2B'; }

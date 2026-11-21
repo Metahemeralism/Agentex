@@ -98,6 +98,8 @@ class NormaliseTest(unittest.TestCase):
         self.assertIn('eta = 1e-3', plain('$\\eta = 10^{-3}$'))
         self.assertIn('500 warmup', plain('\\res{cfg.w} warmup', {'cfg.w': '500'}))
         self.assertIn('91.3', plain('\\respct{acc}', {'acc': '0.913'}))
+        src = '\\title{A}\n\\author{B}\n\\begin{document}\n\\maketitle\n$10^{\n-3}$ \\label{x\n}\n'
+        self.assertEqual(plain(src).count('\n'), src.count('\n'))  # findings must point at the right line
 
 
 class ParseTest(unittest.TestCase):
@@ -177,6 +179,15 @@ class AuditTest(unittest.TestCase):
         else:
             self.assertIn('TOML configs skipped', out)
         self.assertEqual(json.loads((self.root / '.agentex/status/settings.json').read_text())['status'], 'warn')
+
+    def test_seed_count_is_not_the_seed(self):
+        (self.root / 'paper/sections/setup.tex').write_text(
+            SETUP_TEX.replace('layers is 6', 'layers is 4') + 'Results are averaged over 5 seeds.\n')
+        _, out = run([str(self.root / 'code'), str(self.root / 'paper'), '--root', str(self.root), '--limit', '0'])
+        self.assertNotIn('MISMATCH', out)
+        (self.root / 'paper/sections/setup.tex').write_text(SETUP_TEX + 'We fix the seed to 7.\n')
+        _, out = run([str(self.root / 'code'), str(self.root / 'paper'), '--root', str(self.root), '--limit', '0'])
+        self.assertRegex(out, r'MISMATCH\s+seed=42')
 
 
 if __name__ == '__main__':

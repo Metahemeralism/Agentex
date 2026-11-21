@@ -49,6 +49,8 @@ REF_HEAD = re.compile(r'^(?:[\dIVX]{1,4}\.?\s+)?(?:references|bibliography|liter
 ACK_HEAD = re.compile(r'^(?:[\dA-Z]{1,3}\.?\s+)?acknowledge?ments?(?: and disclosure of funding)?[.:]?$', re.I)
 AUTHOR = re.compile(r'\\author\s*(?:\[[^\]]*\])?\s*\{((?:[^{}]|\{[^{}]*\})*)\}')
 PLACEHOLDER = re.compile(r'\\(?:guide|filler|todo)\b|\bTODO\b|\bFIXME\b|\bplaceholder-[\w-]+|\[AUTHORS:')
+NOT_A_NAME = re.compile(r'\b(?:anonymous|authors?|department|universit\w*|institut\w*|school|college|laborator\w*'
+                        r'|cent(?:re|er)|faculty|inc|ltd)\b', re.I)  # whole words: the surname Schooler is a name
 SELF_REF = re.compile(r'\b(?:our|my)\s+(?:previous|prior|earlier)\s+(?:work|paper|study|results?|method)\b'
                       r'|\bwe\s+(?:have\s+)?previously\s+(?:showed|shown|proposed|introduced|demonstrated|presented|reported)\b'
                       r'|\bin\s+our\s+(?:previous|prior|earlier)\b', re.I)
@@ -210,8 +212,36 @@ def check_mode(srcs, doc, venue, mode):
     return [R('PASS', 'anonymity', 'authors match ' + mode + ' mode', '', '')] if authors else []
 
 
+def author_names(srcs):
+    """Person-like names in \\author{...}: \\thanks, markup, e-mails, numbers and 'Department of ...' lines dropped."""
+    names = []
+    for _, m in hits(srcs, AUTHOR):
+        text = re.sub(r'\\thanks\s*\{(?:[^{}]|\{[^{}]*\})*\}', ' ', m[1]).replace('~', ' ')
+        for part in re.split(r'\\and\b|\\AND\b|\\\\|,|\n', text):
+            words = re.sub(r"\\[A-Za-z]+\*?|[^\w.'-]+|[\d_]", ' ', part).split()
+            # first and last word capitalised, so "Vincent van Gogh" keeps its "van"
+            if 2 <= len(words) <= 5 and words[0][0].isupper() and words[-1][0].isupper() and not NOT_A_NAME.search(part):
+                names.append(' '.join(words))
+    return list(dict.fromkeys(names))
+
+
+def visible_authors(srcs, pages):
+    """Names from \\author printed in page 1's title block (above "Abstract", else its first 40 lines).
+    Only the title block: a third-person self-citation legitimately prints your name in the references."""
+    if not pages:
+        return []
+    head = re.split(r'(?mi)^\s*abstract\b', pages[0], maxsplit=1)[0]
+    head = ' '.join(' '.join(head.splitlines()[:40]).split()).lower()
+    return [n for n in author_names(srcs) if n.lower() in head]
+
+
 def check_anonymity(srcs, pages, meta, venue):
     out = []
+    shown = visible_authors(srcs, pages) if venue.get('named_if') else []  # without named_if, check_mode reads \author
+    if shown:
+        out.append(R('FAIL', 'anonymity', f'author name "{shown[0]}" is printed on page 1 of a double-blind submission',
+                     hits(srcs, AUTHOR)[0][0], 'the venue style hides authors in submission mode: '
+                     f'{venue.get("switch", {}).get("submission", "see its template")}; or \\author{{Anonymous Authors}}'))
     if meta.get('Author') and 'anonymous' not in meta['Author'].lower():
         out.append(R('FAIL', 'anonymity', f'PDF metadata Author is "{meta["Author"]}"', '',
                      '\\hypersetup{pdfauthor={}} or the class\'s anonymous mode; rebuild'))
@@ -367,8 +397,9 @@ def check_refs_and_text(main, srcs, pages):
         out += capped('FAIL', 'integrity', [(f'{f}:{line}', (kind, tok, msg)) for kind, f, line, tok, msg in findings
                                             if kind in ('STALE', 'UNDEFINED')],
                       lambda x: f'{x[0].lower()} number {x[1]}: {x[2]}', 'use the \\res{} macro from the registry')
+        # without a registry (audited against results/ directly) a correct typed number is no submission risk
         out += capped('WARN', 'integrity', [(f'{f}:{line}', (tok, msg)) for kind, f, line, tok, msg in findings
-                                            if kind == 'HARD-CODED'],
+                                            if kind == 'HARD-CODED' and reg.suffix == '.tex'],
                       lambda x: f'hard-coded number {x[0]} {x[1]}', 'replace it with the \\res{} macro')
     return out or [R('PASS', 'integrity', 'no undefined refs, placeholders or missing files', '', '')]
 

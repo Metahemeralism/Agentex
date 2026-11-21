@@ -202,6 +202,11 @@ def paper_files(paper):
     return order, registry
 
 
+def lines_kept(repl):
+    """A re.sub replacement that keeps the newlines its match spans, so offsets still map to source lines."""
+    return lambda m: (repl(m) if callable(repl) else m.expand(repl)) + '\n' * m[0].count('\n')
+
+
 def plain(text, registry=None):
     """LaTeX -> lowercase text for matching: \\res values filled in, 3\\times10^{-4} -> 3e-4, \\% -> %,
     greek -> words, other commands and braces dropped. Newlines are kept so offsets map to lines."""
@@ -216,17 +221,17 @@ def plain(text, registry=None):
         except ValueError:
             return v
     t = re.sub(r'\\res(pct)?\{([^}]*)\}', res, text)
-    t = re.sub(r'\\\\(?:\[[^\]]*\])?', ' ; ', t)  # table row ends separate values like sentence ends do
-    t = REFS.sub(' ', t)
-    t = re.sub(r'\\(num|SI|qty|numrange)\s*\[[^\]]*\]', r'\\\1', t)
+    t = re.sub(r'\\\\(?:\[[^\]]*\])?', lines_kept(' ; '), t)  # table row ends separate values like sentence ends do
+    t = REFS.sub(lines_kept(' '), t)
+    t = re.sub(r'\\(num|SI|qty|numrange)\s*\[[^\]]*\]', lines_kept(r'\\\1'), t)
     t = t.replace('\\%', '%').replace('\\percent', '%').replace('\\_', '_').replace('{,}', ',').replace('\u2212', '-')
-    t = re.sub(r'(?<=\d)\\[,!:]\s?(?=\d)', '', t)  # 50\,000
-    t = re.sub(r'\$|(?<!\\)\\[()\[\]]', ' ', t)
-    t = re.sub(r'(\d+(?:\.\d+)?)\s*(?:\\times|\\cdot|\u00d7)\s*\{?\s*10\s*\}?\s*\^\s*\{?\s*([-+]?\d+)\s*\}?', r'\1e\2', t)
-    t = re.sub(r'(?<![\w.])10\s*\^\s*\{?\s*([-+]?\d+)\s*\}?', r'1e\1', t)
+    t = re.sub(r'(?<=\d)\\[,!:]\s?(?=\d)', lines_kept(''), t)  # 50\,000
+    t = re.sub(r'\$|(?<!\\)\\[()\[\]]', lines_kept(' '), t)
+    t = re.sub(r'(\d+(?:\.\d+)?)\s*(?:\\times|\\cdot|\u00d7)\s*\{?\s*10\s*\}?\s*\^\s*\{?\s*([-+]?\d+)\s*\}?', lines_kept(r'\1e\2'), t)
+    t = re.sub(r'(?<![\w.])10\s*\^\s*\{?\s*([-+]?\d+)\s*\}?', lines_kept(r'1e\1'), t)
     t = GREEK.sub(lambda m: ' ' + ('l' if m[1] == 'ell' else m[1]), t)
-    t = re.sub(r'\\[a-zA-Z@]+\*?', ' ', t)
-    return re.sub(r'[{}]', '', re.sub(r'\}\s*\{', ' ', t)).lower()  # \cmd{5}{1} is 5 and 1, not 51
+    t = re.sub(r'\\[a-zA-Z@]+\*?', lines_kept(' '), t)
+    return re.sub(r'[{}]', '', re.sub(r'\}\s*\{', lines_kept(' '), t)).lower()  # \cmd{5}{1} is 5 and 1, not 51
 
 
 def num_value(m):
@@ -548,6 +553,8 @@ def audit(code_dir, paper, root):
                     continue
                 if m.start() < s and re.search(r'[,(:=]', doc[m.end():s]):
                     continue  # "lr 3e-4, weight decay": the 3e-4 is not the weight decay's
+                if k == 'seed' and m.start() < s and doc[s:e].lower().endswith('s'):
+                    continue  # "over 5 seeds" counts runs; it is not the seed's value
                 d = m.start() - e if m.start() >= e else (s - m.end()) * 1.5
                 if 0 <= d <= 80 and (best is None or d < best[0]):
                     best = (d, k)

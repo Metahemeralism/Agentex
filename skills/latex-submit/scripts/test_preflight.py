@@ -146,6 +146,19 @@ class NeuripsSubmissionTest(unittest.TestCase):
         self.assertNotIn('\\guide', fails)  # inside verbatim
         self.assertIn('LLM-use disclosure not required', by_level(res, 'PASS'))
 
+    def test_author_names_printed_without_the_venue_style(self):
+        p = Project('\\documentclass{article}\n\\author{Ana Researcher$^{1}$\\thanks{Funded by X.} \\and B.~Lee \\and Vincent van Gogh \\and Jo Schooler \\\\ '
+                    'Department of Computer Science \\\\ \\texttt{ana@uni.edu}}\n\\begin{document}\nx\n\\end{document}\n')
+        try:
+            self.assertEqual(preflight.author_names(preflight.sources(p.main)), ['Ana Researcher', 'B. Lee', 'Vincent van Gogh', 'Jo Schooler'])
+            shown = [page('Residual Networks', 'Ana Researcher1 B. Lee', 'Abstract', 'x'), page('References')]
+            self.assertIn('author name "Ana Researcher" is printed', by_level(p.run(self.venue, pages=shown), 'FAIL'))
+            hidden = [page('Residual Networks', 'Anonymous Author(s)', 'Abstract', 'x'),
+                      page('References', 'Ana Researcher and B. Lee. Our old paper.')]  # third-person self-citation
+            self.assertNotIn('author name', by_level(p.run(self.venue, pages=hidden), 'FAIL'))
+        finally:
+            p.close()
+
     def test_main_prints_and_writes_status(self):
         out = io.StringIO()
         with mock.patch.object(preflight, 'pdf_pages', return_value=[page('x', 'References')]), \
