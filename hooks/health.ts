@@ -84,26 +84,16 @@ export function age(ms: number | null): string {
   return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`
 }
 
-/** "2 failing · 1 to check · 5 ok · 4 not run": the pane's one-line summary. */
-export function tally(checks: Check[]): string {
-  const n = (s: CheckStatus) => checks.filter(c => c.status === s).length
-  const parts = [n('fail') && `${n('fail')} failing`, n('warn') && `${n('warn')} to check`, n('ok') && `${n('ok')} ok`]
-  const notRun = missing(checks).length
-  return [...parts.filter(Boolean), notRun && `${notRun} not run`].filter(Boolean).join(' · ') || 'no checks yet'
+/** The pane's title and the rule under it. No tally beside it: each section heading already counts its checks. */
+export function headerRows(cols = 80): [Row, Row] {
+  return [
+    [{ text: 'Agen', color: BLUE, bold: true }, { text: 'TeX', bold: true }, { text: '  Paper health', bold: true }],
+    [{ text: '─'.repeat(Math.max(0, cols)), dim: true }],
+  ]
 }
 
-const TITLE = 'AgenTeX  Paper health'
-
-/** The pane's header: title with the tally right-aligned, then a rule; the tally drops to its own line when narrow. */
-export function headerRows(checks: Check[], cols = 80): Row[] {
-  const title: Row = [{ text: 'Agen', color: BLUE, bold: true }, { text: 'TeX', bold: true }, { text: '  Paper health', bold: true }]
-  const right = tally(checks)
-  const gap = cols - TITLE.length - right.length
-  const rule: Row = [{ text: '─'.repeat(Math.max(0, cols)), dim: true }]
-  return gap >= 2
-    ? [[...title, { text: ' '.repeat(gap) }, { text: right, dim: true }], rule]
-    : [title, [{ text: right, dim: true }], rule]
-}
+/** The name column's width for these rows: the longest name shown plus two spaces, so short names leave the summary room. */
+export const nameWidth = (checks: Check[]) => Math.max(0, ...checks.map(c => label(c.tool).length)) + 2
 
 /** Checks grouped for the pane: what needs attention first, then what passes; empty groups are left out. */
 export function sections(checks: Check[]): { title: string; checks: Check[] }[] {
@@ -114,21 +104,30 @@ export function sections(checks: Check[]): { title: string; checks: Check[] }[] 
   ].filter(s => s.checks.length)
 }
 
-/** Checks with no result yet, laid out in columns that fit `cols`. */
+/** Checks with no result yet, as one dim list wrapped to `cols` (a column per name took a line each when narrow). */
 export function notRunRows(tools: string[], cols: number): Row[] {
-  const cell = NAME_W + 2 // "○ " + label
-  const per = Math.max(1, Math.floor((cols - 2) / cell))
-  const rows: Row[] = []
-  for (let i = 0; i < tools.length; i += per)
-    rows.push([{ text: '  ' + tools.slice(i, i + per).map(t => `○ ${label(t)}`.padEnd(cell)).join('').trimEnd(), dim: true }])
-  return rows
+  const lines: string[] = []
+  for (const name of tools.map(label)) {
+    const last = lines.length - 1
+    if (last >= 0 && 2 + lines[last]!.length + 3 + name.length <= cols) lines[last] += ` · ${name}`
+    else lines.push(name)
+  }
+  return lines.map(l => [{ text: '  ' + l, dim: true }])
 }
 
-/** One check as a row sized to `cols`: glyph, name, summary, age. Narrow panes drop the summary first. */
-export function checkRow(c: Check, now: number, cols: number): Row {
+/**
+ * One check as a row sized to `cols`: glyph, name, summary, age. `nameW` pads the names into a column (see nameWidth),
+ * which only a monospace surface lines up, so 0 means no column; without room for columns the parts run on with dots,
+ * and the narrowest drop the summary.
+ */
+export function checkRow(c: Check, now: number, cols: number, nameW = NAME_W): Row {
   const when = age(c.updated === null ? null : now - c.updated) + (c.stale ? ' stale' : '')
-  const room = cols - 2 - NAME_W - 2 - when.length
-  const middle = room >= 12 ? label(c.tool).padEnd(NAME_W) + clip(c.summary, room).padEnd(room) + '  ' : `${label(c.tool)} `
+  const name = label(c.tool)
+  const room = cols - 2 - nameW - 2 - when.length
+  const loose = cols - 2 - name.length - 3 - 3 - when.length
+  const middle = nameW && room >= 12 ? name.padEnd(nameW) + clip(c.summary, room).padEnd(room) + '  '
+    : loose >= 8 ? `${name} · ${clip(c.summary, loose)} · `
+    : `${name} · ` // the dot keeps "Build · now" from reading as a command
   return [
     { text: `${GLYPH[c.status]} `, color: COLOR[c.status], bold: c.status !== 'ok' },
     { text: middle },
@@ -145,10 +144,13 @@ export function itemRows(c: Check, cols: number): Row[] {
 /** The whole view as plain text: what `/agentex` prints where no surface draws panes. */
 export function plainText(checks: Check[], now: number, cols = 80): string {
   const notRun = missing(checks)
+  const nameW = nameWidth(checks)
   const rows: Row[] = [
-    ...headerRows(checks, cols),
-    ...sections(checks).flatMap(s => [[], [{ text: `${s.title} (${s.checks.length})` }], ...s.checks.map(c => checkRow(c, now, cols))]),
+    ...headerRows(cols),
+    ...sections(checks).flatMap(s => [[], [{ text: `${s.title} (${s.checks.length})` }], ...s.checks.map(c => checkRow(c, now, cols, nameW))]),
     ...(notRun.length ? [[], [{ text: `Not run yet (${notRun.length})` }], ...notRunRows(notRun, cols)] : []),
+    [],
+    [{ text: '/agentex:check runs the quick checks · /agentex:health says what to fix next' }],
   ]
   return rows.map(r => r.map(s => s.text).join('').trimEnd()).join('\n')
 }
