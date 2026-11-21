@@ -7,10 +7,10 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Health } from '../types'
-import { activityRows, BLUE, labelFor, welcomeRows, WELCOME_FRAMES, type Row } from './frames'
+import { activityRows, labelFor, welcomeRows, WELCOME_FRAMES, type Row } from './frames'
 import {
-  buildCheck, checkRow, flips, headerRows, itemRows, missing, newestPerTool, notRunRows, plainText, sections, sortChecks,
-  statusText, toastText, toCheck,
+  buildCheck, checkRow, flips, headerRows, itemRows, missing, nameWidth, newestPerTool, notRunRows, plainText, sections,
+  sortChecks, statusText, toastText, toCheck,
 } from './health'
 
 const activity = atom({ plugin: 'agentex', key: 'activity' } as const, null)
@@ -192,23 +192,33 @@ export const register: Register = (on, options) => {
     const notRun = missing(checks)
     const run = (command: string) => () => void $.command.run({ command }).catch(() => {})
     const line = (key: string, row: Row) => <Text key={key}>{segs(Text, row, noColor)}</Text>
-    // A key hint: the key in the band's blue, what it does dimmed (the key letter alone carries it under NO_COLOR)
-    const hint = (key: string, what: string) => [
-      <Text key="k" bold color={noColor ? undefined : BLUE}>{key}</Text>,
-      <Text key="w" dimColor>{` ${what}`}</Text>,
-    ]
+    // Other surfaces draw a proportional font, the pane's title and real buttons: no title, rule or columns there
+    const term = e.surface === 'terminal'
+    const [title, rule] = headerRows(cols)
+    const nameW = term ? nameWidth(checks) : 0
     return (
       <Box flexDirection="column">
-        {headerRows(checks, cols).map((row, i) => line(`h${i}`, row))}
+        {/* The keys sit beside the title, not at the bottom: an inline pane clips what does not fit, and they went first.
+            columnGap, not gap: gap also spaces wrapped lines. Narrow, the keys wrap under the title. */}
+        <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={3}>
+          {term && line('title', title)}
+          <Box flexDirection="row" flexWrap="wrap" columnGap={3}>
+            {/* plain + hotkey: the engine draws "c: label" on the terminal, a bare button elsewhere */}
+            <Button key="check" plain hotkey="c" variant="primary" onPress={run('agentex:check')}>Run quick checks</Button>
+            <Button key="health" plain hotkey="h" onPress={run('agentex:health')}>What to fix next</Button>
+            {term && checks.length > 0 && <Text dimColor>↵ details</Text>}
+          </Box>
+        </Box>
+        {term && line('rule', rule)}
         {checks.length === 0 && (
-          <Box marginTop={1}><Text dimColor>Nothing checked yet. Press c to run the cheap offline checks.</Text></Box>
+          <Box marginTop={1}><Text dimColor>Nothing checked yet. Run the quick checks to start.</Text></Box>
         )}
         {sections(checks).map(sec => (
           <Box key={`sec:${sec.title}`} flexDirection="column" marginTop={1}>
             <Text bold dimColor={sec.title === 'Passing'}>{`${sec.title} (${sec.checks.length})`}</Text>
             {sec.checks.flatMap(c => [
               <Button key={`row:${c.tool}`} plain onPress={() => void update($, opened, t => (t === c.tool ? null : c.tool))}>
-                {segs(Text, checkRow(c, last!.scannedAt, cols), noColor)}
+                {segs(Text, checkRow(c, last!.scannedAt, cols, nameW), noColor)}
               </Button>,
               ...(open === c.tool ? itemRows(c, cols).map((row, i) => line(`item:${c.tool}:${i}`, row)) : []),
             ])}
@@ -220,11 +230,6 @@ export const register: Register = (on, options) => {
             {notRunRows(notRun, cols).map((row, i) => line(`n${i}`, row))}
           </Box>
         )}
-        <Box flexDirection="row" gap={3} marginTop={1}>
-          <Button key="check" plain hotkey="c" onPress={run('agentex:check')}>{hint('c', 'run the cheap checks')}</Button>
-          <Button key="health" plain hotkey="h" onPress={run('agentex:health')}>{hint('h', 'what to fix next')}</Button>
-          {checks.length > 0 && <Text dimColor>↵ details</Text>}
-        </Box>
       </Box>
     )
   })
