@@ -1,6 +1,6 @@
 ---
 name: latex-tikz
-description: "Suggest and draw publication-quality TikZ/PGFPlots figures from a project's code: architectures, pipelines, flowcharts, graphical models, state machines, matrices, plots. Use for any diagram request, or when the user wants ideas for which figures to make."
+description: "Suggest and draw publication-quality TikZ/PGFPlots figures from a project's code (architectures, pipelines, flowcharts, graphical models, state machines, plots), adapting techniques from 3,000 official manual examples found by plain description. Use for any diagram request or figure ideas."
 ---
 
 # TikZ Diagrams
@@ -53,12 +53,20 @@ Use this when the user asks for diagram ideas, asks for "a figure" without sayin
    cp <skill>/assets/pattern-pipeline.tex paper/figures/pipeline.tex
    ```
 3. **Use the shared styles** in `agentex-tikz.sty` (`\begin{tikzpicture}[ax]`): `box layer op term decision io store var obs param plate neuron flow skip aux dim note group hi hi2`. Define a local style only for something genuinely new. Don't put `[ax]` on pgfplots pictures, because its node font overrides tick and legend fonts.
-4. **Need syntax you're unsure of? Search the manual offline** instead of guessing or fetching web pages:
+4. **Find prior art for anything the patterns don't cover** (a brace, a zoomed inset, overlapping sets, an automatic tree layout, a calendar…). Search the 3,000 official manual examples offline, describing the technique in plain words; don't guess syntax or fetch web pages:
    ```bash
-   python3 <skill>/scripts/tikzref.py brace decoration       # top 3 official examples
-   python3 <skill>/scripts/tikzref.py --keys chains join     # option signatures
-   python3 <skill>/scripts/tikzref.py "matrix of math nodes" -l matrix -n 2
+   python3 <skill>/scripts/tikzref.py "zoomed inset of part of a figure"    # top 3, one per manual section
+   python3 <skill>/scripts/tikzref.py "automatic tree layout" -l gd -n 5    # only graph-drawing pages
+   python3 <skill>/scripts/tikzref.py --keys chains join                    # exact option signatures
    ```
+   Each hit says what it shows, which libraries it needs, and links to its rendered picture (show the user those links when they're choosing between looks). Search once per technique, not once per figure: "a pipeline with a zoomed inset and a brace" is three searches.
+
+   **Adapt, don't paste:**
+   - **Name the trick**: the 1–3 lines that make the example work (`spy using outlines`, `on background layer` + `fit=`, `decoration={brace}`). Carry that over; the example's content, coordinates, colours and sizes are only the manual's demo.
+   - **Restate it in this figure's terms**: the user's nodes and labels, `agentex-tikz.sty` styles instead of the example's colours, relative placement instead of absolute coordinates, greyscale first.
+   - **Combine techniques** from several examples rather than hunting for one that does everything, then compile to check they work together (library order, clashing styles).
+   - Load only the libraries a hit lists under "needs", and prefer current syntax (`arrows.meta`, `right=of`) when an older example uses deprecated forms.
+   - No good hit? Retry with the user's other words or a library name (`--list`). Still nothing: build it from plain paths, and check every key with `--keys` rather than inventing one.
 5. **Compile and look:**
    ```bash
    bash <skill>/scripts/tikzcheck.sh paper/figures/pipeline.tex

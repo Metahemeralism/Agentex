@@ -204,7 +204,7 @@ The *Animations* option (`/config`) turns off the band, the status line and the 
 | | [`latex-debug`](skills/latex-debug/SKILL.md) | `build.py` picks pdfLaTeX, XeLaTeX or LuaLaTeX, flags missing packages before compiling, and makes previews, PDF/A copies and tagged PDFs. Log digest, error lookup table, bisection workflow |
 | **Write** | [`latex-project`](skills/latex-project/SKILL.md) | Asks venue, layout, length and review mode, then scaffolds a full compiling paper. `texmap.py` gives a project map so agents read only what they need; `texstats.py` counts words and elements |
 | | [`latex-math`](skills/latex-math/SKILL.md) | Code → equations via a symbol map, with shape and index checks against the implementation, plus notation audits |
-| | [`latex-tikz`](skills/latex-tikz/SKILL.md) | Reads your code and suggests figures to pick from. 12 tested patterns, a shared style sheet, offline search of 1,229 TikZ manual examples, render-and-look loop |
+| | [`latex-tikz`](skills/latex-tikz/SKILL.md) | Reads your code and suggests figures to pick from. 12 tested patterns, a shared style sheet, offline search of all 3,026 TikZ manual examples by plain description ("zoomed inset", "venn diagram"), each with what it shows, the libraries it needs and its rendered picture, plus how to adapt them; render-and-look loop |
 | | [`latex-algorithms`](skills/latex-algorithms/SKILL.md) | Functions → `algorithmicx` pseudocode, or `minted`/`listings` pulled from source files |
 | | [`latex-tables-figures`](skills/latex-tables-figures/SKILL.md) | booktabs/siunitx tables and matplotlib/pgfplots figures. `mplstyle.py` sizes plots to the column; `figcheck.py` checks printed text size, fonts, DPI and alt text |
 | **Review** | [`latex-review`](skills/latex-review/SKILL.md) | Venue-style mock review, 3-reviewer panel with meta-review, a self-review fix loop with an issue ledger, guard and stopping rule, and a rebuttal skeleton mapped to the actual changes |
@@ -311,7 +311,7 @@ Paths are relative to `skills/`. Exit codes are meaningful, so the scripts can g
 | `latex-project/scripts/texmap.py paper/` | Compact project map |
 | `latex-project/scripts/texstats.py main.tex` | Word count and section/figure/table/equation/citation counts |
 | `latex-tikz/scripts/diagram_ideas.py .` | Diagram ideas from your code, each with its pattern and `file:line` |
-| `latex-tikz/scripts/tikzref.py brace decoration` | Offline TikZ manual search |
+| `latex-tikz/scripts/tikzref.py "box around a group of nodes"` | Offline search of the whole TikZ manual for prior art (BM25 + a plain-language vocabulary; 95% of 40 test requests find a right example in the top 3) |
 | `latex-tikz/scripts/tikzcheck.sh fig.tex` | Compile a figure; errors only + small PNG preview |
 | `latex-research-check/scripts/related.py --from-tex main.tex` | Closest prior work |
 | `latex-plagiarism-check/scripts/overlap.py paper/ sources/` | Overlap screening |
