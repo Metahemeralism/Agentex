@@ -92,6 +92,29 @@ class SyncTest(unittest.TestCase):
         st = json.loads((self.root / '.agentex' / 'status' / 'provenance.json').read_text())
         self.assertEqual((st['tool'], st['status'], st['counts']), ('provenance', 'fail', {'modified': 1}))
 
+    def test_make_rebuilds_outputs_downstream_of_a_stale_one(self):
+        # issue #1: a.txt <- data.csv, b.txt <- a.txt, c.txt <- b.txt; one `make` must refresh the whole chain
+        (self.root / 'data.csv').write_text('x')
+        py = f'"{sys.executable}" -c'
+        chain = {'a.txt': ('data.csv', 'data.csv'), 'b.txt': ('a.txt', 'a.txt'), 'c.txt': ('b.txt', 'b.txt')}
+        outputs = {o: {'cmd': f"{py} \"import sys; open('{o}','w').write(open('{src}').read()+'.')\"", 'inputs': [src]}
+                   for o, (src, _) in chain.items()}
+        manifest = self.root / 'agentex-artifacts.json'
+        manifest.write_text(json.dumps({'outputs': outputs}))
+        make(manifest)
+        self.assertTrue(all(status(self.root, outputs)[0][o][0] == 'ok' for o in outputs))
+        (self.root / 'data.csv').write_text('y')
+        report = make(manifest)
+        self.assertEqual([(o, st) for o, st, _ in report], [('a.txt', 'built'), ('b.txt', 'built'), ('c.txt', 'built')])
+        self.assertEqual((self.root / 'c.txt').read_text(), 'y...')
+        self.assertTrue(all(status(self.root, outputs)[0][o][0] == 'ok' for o in outputs))
+        self.assertEqual(make(manifest), [])  # nothing left to do
+        # a failing feeder skips what depends on it instead of building from its stale file
+        (self.root / 'data.csv').write_text('z')
+        outputs['a.txt']['cmd'] = f'{py} "raise SystemExit(1)"'
+        manifest.write_text(json.dumps({'outputs': outputs}))
+        self.assertEqual([(o, st) for o, st, _ in make(manifest)], [('a.txt', 'FAILED'), ('b.txt', 'SKIPPED'), ('c.txt', 'SKIPPED')])
+
     def test_make_records_runtime_and_gpu(self):
         fake = self.root / 'bin' / 'nvidia-smi'
         fake.parent.mkdir()

@@ -423,22 +423,36 @@ def status(base, outputs):
 def make(manifest, everything=False):
     base, outputs = load_manifest(manifest)
     res, lock = status(base, outputs)
-    # Outputs used as inputs by other outputs are rebuilt first.
-    feeds = {o for o in outputs for spec in outputs.values() if o in expand_inputs(base, spec.get('inputs', []))}
-    todo = sorted((o for o, (s, _) in res.items() if everything or s != 'ok'), key=lambda o: o not in feeds)
-    report, host = [], hardware() if todo else {}
+    # Feeders first, in dependency order (a chain of any depth). An output is also rebuilt when one of its
+    # inputs was rebuilt in this run: its lock entry still holds the hash of the feeder's old file.
+    deps = {o: {i for i in expand_inputs(base, spec.get('inputs', [])) if i in outputs and i != o} for o, spec in outputs.items()}
+    todo, left = [], dict(deps)
+    while left:
+        ready = sorted(o for o, d in left.items() if not d & set(left))
+        todo += ready or sorted(left)  # shortcut: a dependency cycle is built in name order, not detected
+        left = {o: d for o, d in left.items() if o not in todo}
+    rebuilt, broken = set(), set()
+    report, host = [], hardware() if any(everything or s != 'ok' for s, _ in res.values()) else {}
     for out in todo:
         spec = outputs[out]
+        if deps[out] & broken:
+            report.append((out, 'SKIPPED', [f'feeder failed: {", ".join(sorted(deps[out] & broken))}']))
+            broken.add(out)
+            continue
+        if not (everything or res[out][0] != 'ok' or deps[out] & rebuilt):
+            continue
         t0 = time.monotonic()
         r = subprocess.run(spec['cmd'], shell=True, cwd=base, capture_output=True, text=True)
         seconds = round(time.monotonic() - t0, 3)
         if r.returncode or not (base / out).exists():
             report.append((out, 'FAILED', (r.stderr or r.stdout).strip().splitlines()[-1:] or ['no output written']))
+            broken.add(out)
             continue
         lock[out] = {'inputs': {i: sha(base / i) for i in expand_inputs(base, spec.get('inputs', [])) if (base / i).exists()},
                      'output': sha(base / out), 'cmd': spec['cmd'], 'commit': git_commit(base),
                      'made': datetime.now().isoformat(timespec='seconds'), 'seconds': seconds, 'host': host}
         report.append((out, 'built', []))
+        rebuilt.add(out)
     (agentex_dir(base) / 'artifacts.lock.json').write_text(json.dumps(lock, indent=1))
     return report
 
@@ -532,7 +546,8 @@ def main(argv=None):
     report = make(args.manifest, args.all)
     for out, st, err in report:
         print(f'{st:7s} {out}' + (f'  {err[0]}' if err else ''))
-    print(f'{sum(s == "built" for _, s, _ in report)} built, {sum(s == "FAILED" for _, s, _ in report)} failed')
+    print(f'{sum(s == "built" for _, s, _ in report)} built, {sum(s == "FAILED" for _, s, _ in report)} failed'
+          + (f', {sum(s == "SKIPPED" for _, s, _ in report)} skipped' if any(s == "SKIPPED" for _, s, _ in report) else ''))
     return 1 if any(s == 'FAILED' for _, s, _ in report) else 0
 
 
