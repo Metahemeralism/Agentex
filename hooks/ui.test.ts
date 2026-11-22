@@ -2,7 +2,10 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { activityRows, labelFor, logo, welcomeRows, WELCOME_FRAMES } from './frames'
-import { age, buildCheck, checkRow, flips, itemRows, missing, nameWidth, newestPerTool, notRunRows, plainText, sortChecks, statusText, toastText, toCheck } from './health'
+import {
+  age, buildCheck, checkRow, flips, headerRow, itemRows, missing, nameWidth, newestPerTool, PASSING, plainText, sortChecks, statusText, tally,
+  toastText, toCheck, treeRows,
+} from './health'
 
 const BAND = {
   component: 'AbovePrompt',
@@ -141,7 +144,21 @@ test('health: worst first, ages, stale results, missing checks, narrow rows', as
   const build = buildCheck({ problems: { 'main.tex': Array(10).fill('undefined citation: a') }, blocks: 0, built_at: (NOW - 600_000) / 1000 }, NOW)!
   expect(text([checkRow(build, NOW, 59, nameWidth([build]))])).toMatch(/^! Build  10 unresolved references or citations +10m$/)
   expect(text([checkRow(checks[0]!, NOW, 24)])).toBe('✗ Citations · 3m')
-  expect(text(notRunRows(['build', 'preflight', 'citations'], 30))).toBe('  Build · Submission rules\n  Citations')
+  // the pane's tree: problems worst first on Claude Code's ⎿ branch, passing folded to one row, what never ran on one line
+  const tree = treeRows(checks, NOW, 60)
+  expect(tree.map(r => r.key)).toEqual(['row:citations', 'row:review', 'row:numbers', 'passing', 'notrun'])
+  expect(text([tree[0]!.row])).toMatch(/^  ⎿  ✗ Citations +1 retracted/)
+  expect(text([tree[3]!.row])).toBe('     ✓ 1 passing')
+  expect(text([tree[4]!.row])).toMatch(/^     · 9 not run: Build, Cited claims, .*…$/)
+  expect(treeRows(checks, NOW, 60, { opened: 'citations', showPassing: true }).map(r => r.key))
+    .toEqual(['row:citations', 'item:citations:0', 'row:review', 'row:numbers', 'passing', 'row:preflight', 'notrun'])
+  expect(treeRows([], NOW, 60).map(r => r.key)).toEqual(['empty'])
+  // the header: ⏺ in the worst result's theme colour (dim before anything ran), counts beside it with zeros left out
+  expect(text([headerRow(checks)])).toBe('⏺ AgenTeX · paper health')
+  expect(headerRow(checks)[0]!.color).toBe('error')
+  expect(headerRow([])[0]).toMatchObject({ color: undefined, dim: true })
+  expect(text([tally(checks)])).toBe('✗ 2  ! 1  ✓ 1  · 9')
+  expect(tally([])).toEqual([])
   expect(text(itemRows(checks[0]!, 20))).toBe('    refs.bib:12  sm…')
   // junk and partial writes are skipped, not drawn
   expect(toCheck({ status: 'toString' }, 'x', null)).toBe(null)
@@ -165,7 +182,7 @@ test('health: the compile loop state is the build row; flips and toasts', async 
   expect(toastText([broken, ...after])).toBe('✗ Build, Citations now failing · /agentex')
 })
 
-test('/agentex opens the pane: rows worst first, Enter on a row shows its file:line items', async ($, on) => {
+test('/agentex opens the pane: problems worst first, passing folded, Enter on a row shows its file:line items', async ($, on) => {
   mock.clock(on, { now: NOW })
   mock.store(on, { welcomed: true })
   mock.env(on, {})
@@ -174,29 +191,35 @@ test('/agentex opens the pane: rows worst first, Enter on a row shows its file:l
   engine(on)
   await $.command.run(command('agentex'))
   expect(seen.opens).toBe(1)
-  for (const where of ['terminal', 'desktop'] as const) {
+  for (const where of ['terminal', 'vscode'] as const) {
     const ui = await $.ui.mount({ plugin: 'agentex', surface: where, ...PANE })
-    // the terminal draws no pane title with one pane open, so the header carries it; other surfaces draw their own
-    expect(Boolean(await ui.find({ type: 'Text', text: /AgenTeX  Paper health/ }))).toBe(where === 'terminal')
-    const rows = (await ui.findAll({ type: 'Button' })).map(b => b.key)
-    // the keys come first, beside the title, so a short inline pane never clips them
-    expect(rows).toEqual(['check', 'health', 'row:citations', 'row:review', 'row:numbers', 'row:build', 'row:preflight'])
-    expect(await ui.find({ type: 'Text', text: 'Needs attention (3)' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: 'Not run yet (8)' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /Cited claims · Figure sources/ })).toBeDefined()
-    // columns line up only in a monospace font, and Enter is a terminal key
-    expect((await ui.find({ key: 'row:numbers' }))?.text).toMatch(where === 'terminal' ? /^! Numbers {2,}3 hand/ : /^! Numbers · 3 hand-typed numbers · 1h$/)
+    // the same tree on every surface, in the monospaced face so its columns line up in a proportional one too
+    expect(await ui.find({ type: 'Text', text: '⏺ AgenTeX · paper health' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '✗ 2  ! 1  ✓ 2  · 8' })).toBeDefined()
+    expect((await ui.find({ type: 'Text', text: /^✗ $/ }))?.props.mono).toBe(true)
+    expect((await ui.findAll({ type: 'Button' })).map(b => b.key)).toEqual(['row:citations', 'row:review', 'row:numbers', PASSING, 'check', 'health'])
+    expect((await ui.find({ key: 'row:citations' }))?.text).toMatch(/^ {2}⎿ {2}✗ Citations {2,}1 retracted reference/)
+    expect((await ui.find({ key: 'row:numbers' }))?.text).toMatch(/^ {5}! Numbers {2,}3 hand-typed numbers +1h$/)
+    expect(await ui.find({ type: 'Text', text: /· 8 not run: Build, Cited claims/ })).toBeUndefined() // build ran
+    expect(await ui.find({ type: 'Text', text: /· 8 not run: Cited claims, Figure sources/ })).toBeDefined()
     expect(Boolean(await ui.find({ type: 'Text', text: '↵ details' }))).toBe(where === 'terminal')
+    // the folded passing row opens and closes
+    expect(await ui.find({ key: 'row:preflight' })).toBeUndefined()
+    await ui.press({ key: PASSING })
+    expect(await ui.find({ key: 'row:preflight' })).toBeDefined()
+    await ui.press({ key: PASSING })
+    expect(await ui.find({ key: 'row:preflight' })).toBeUndefined()
+    // a check's row opens and closes its items
     expect(await ui.find({ type: 'Text', text: /refs\.bib:12/ })).toBeUndefined()
     await ui.press({ key: 'row:citations' })
     expect(await ui.find({ type: 'Text', text: /refs\.bib:12  smith2020 was retracted/ })).toBeDefined()
-    await ui.press({ key: 'row:citations' }) // pressed again: closed
+    await ui.press({ key: 'row:citations' })
     expect(await ui.find({ type: 'Text', text: /refs\.bib:12/ })).toBeUndefined()
     await ui.unmount()
   }
 })
 
-test('pane: no results yet says so, and every check is in the dimmed not-run group', async ($, on) => {
+test('pane: no results yet says so in one line, not a list of everything unrun', async ($, on) => {
   mock.clock(on, { now: NOW })
   mock.store(on, { welcomed: true })
   mock.env(on, {})
@@ -205,10 +228,8 @@ test('pane: no results yet says so, and every check is in the dimmed not-run gro
   engine(on)
   await $.command.run(command('agentex'))
   const ui = await $.ui.mount({ plugin: 'agentex', surface: 'terminal', ...PANE })
-  expect(await ui.find({ type: 'Text', text: /Nothing checked yet\. Run the quick checks/ })).toBeDefined()
-  const notRun = await ui.find({ type: 'Text', text: 'Not run yet (13)' })
-  expect(notRun?.props.dimColor).toBe(true)
-  expect(await ui.find({ type: 'Text', text: /Build · Submission rules · Citations/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^ {2}⎿ {2}Nothing checked yet\. Run the quick checks to start\.$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /not run/ })).toBeUndefined()
   expect((await ui.findAll({ type: 'Button' })).map(b => b.key)).toEqual(['check', 'health'])
   await ui.press({ key: 'check' }) // the quick action queues /agentex:check
   expect(seen.ran).toContain('agentex:check')
@@ -224,7 +245,7 @@ test('pane: a narrow pane drops summaries; NO_COLOR drops colour but keeps the g
   await $.command.run(command('agentex'))
   const ui = await $.ui.mount({ plugin: 'agentex', surface: 'terminal', ...PANE, props: { ...PANE.props, bodyColumns: 26 } })
   const row = await ui.find({ key: 'row:citations' })
-  expect(row?.text).toBe('✗ Citations · 3m')
+  expect(row?.text).toBe('  ⎿  ✗ Citations · 3m')
   const glyph = await ui.find({ type: 'Text', text: '✗ ' })
   expect(glyph?.props.color).toBeUndefined()
 })
@@ -280,10 +301,11 @@ test('/agentex prints the health where no surface can place a pane', async ($, o
   engine(on)
   const out = await $.command.run(command('agentex'))
   expect(out.text).toBe(plainText(parse(MIXED), NOW))
-  expect(out.text).toMatch(/✗ Citations +1 retracted reference: smith2020/)
-  expect(out.text).toMatch(/^AgenTeX  Paper health$/m)
+  expect(out.text).toMatch(/^ {2}⎿ {2}✗ Citations +1 retracted reference: smith2020/m)
+  expect(out.text).toMatch(/^⏺ AgenTeX · paper health +✗ 2  ! 1  ✓ 1  · 9$/m)
+  expect(out.text).toMatch(/^ {5}✓ 1 passing\n {5}✓ Submission rules +NeurIPS rules pass +2d$/m) // printed unfolded
+  expect(out.text).toMatch(/^ {5}· 9 not run: Build, Cited claims/m)
   expect(out.text).toMatch(/\/agentex:check runs the quick checks · \/agentex:health says what to fix next$/)
-  expect(out.text).toContain('Not run yet (9)\n  Build · Cited claims')
 })
 
 test('the band animates while an AgenTeX script runs, and clears after', async ($, on) => {

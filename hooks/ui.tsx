@@ -9,8 +9,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Health } from '../types'
 import { activityRows, labelFor, welcomeRows, WELCOME_FRAMES, type Row } from './frames'
 import {
-  buildCheck, checkRow, flips, headerRows, itemRows, missing, nameWidth, newestPerTool, notRunRows, plainText, sections,
-  sortChecks, statusText, toastText, toCheck,
+  buildCheck, flips, headerRow, newestPerTool, PASSING, plainText, sortChecks, statusText, tally, toastText, toCheck, treeRows,
 } from './health'
 
 const activity = atom({ plugin: 'agentex', key: 'activity' } as const, null)
@@ -18,6 +17,7 @@ const frame = atom({ plugin: 'agentex', key: 'frame' } as const, 0)
 const welcome = atom({ plugin: 'agentex', key: 'welcome' } as const, null)
 const health = atom({ plugin: 'agentex', key: 'health' } as const, null)
 const opened = atom({ plugin: 'agentex', key: 'opened' } as const, null)
+const showPassing = atom({ plugin: 'agentex', key: 'showPassing' } as const, false)
 
 const PANE = 'agentex-health'
 const STATUS_DIR = '.agentex/status' // relative to the session's working directory, the paper's project
@@ -102,9 +102,10 @@ async function scan($: EngineInterface, ambient: boolean) {
 const rescan = ($: EngineInterface, ambient: boolean) => scan($, ambient).catch(() => {}) // never fail a hook over the UI
 
 // One row of segments as Text; NO_COLOR drops the colour, the glyphs and words still say it all.
+// mono: the rows are laid out in character columns, which a proportional font (desktop, VS Code) would scatter.
 const segs = (Text: any, row: Row, noColor: boolean) =>
   row.map((s, j) => (
-    <Text key={`s${j}`} color={noColor ? undefined : s.color} bold={s.bold} dimColor={s.dim}>
+    <Text key={`s${j}`} mono color={noColor ? undefined : s.color} bold={s.bold} dimColor={s.dim}>
       {s.text}
     </Text>
   ))
@@ -185,51 +186,33 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const last = await read($, health)
-    const open = await read($, opened)
     const noColor = Boolean(await $.env.get('NO_COLOR').catch(() => undefined))
     const checks = last?.checks ?? []
-    const cols = e.props.bodyColumns
-    const notRun = missing(checks)
+    const term = e.surface === 'terminal' // Enter is a terminal key; elsewhere a row is clicked
+    const rows = treeRows(checks, last?.scannedAt ?? 0, e.props.bodyColumns,
+      { opened: await read($, opened), showPassing: await read($, showPassing), hints: term })
     const run = (command: string) => () => void $.command.run({ command }).catch(() => {})
-    const line = (key: string, row: Row) => <Text key={key}>{segs(Text, row, noColor)}</Text>
-    // Other surfaces draw a proportional font, the pane's title and real buttons: no title, rule or columns there
-    const term = e.surface === 'terminal'
-    const [title, rule] = headerRows(cols)
-    const nameW = term ? nameWidth(checks) : 0
+    const toggle = (press: string) => () => void (press === PASSING
+      ? update($, showPassing, v => !v)
+      : update($, opened, t => (t === press ? null : press)))
+    const line = (row: Row) => <Text>{segs(Text, row, noColor)}</Text>
     return (
       <Box flexDirection="column">
-        {/* The keys sit beside the title, not at the bottom: an inline pane clips what does not fit, and they went first.
-            columnGap, not gap: gap also spaces wrapped lines. Narrow, the keys wrap under the title. */}
-        <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={3}>
-          {term && line('title', title)}
-          <Box flexDirection="row" flexWrap="wrap" columnGap={3}>
-            {/* plain + hotkey: the engine draws "c: label" on the terminal, a bare button elsewhere */}
-            <Button key="check" plain hotkey="c" variant="primary" onPress={run('agentex:check')}>Run quick checks</Button>
-            <Button key="health" plain hotkey="h" onPress={run('agentex:health')}>What to fix next</Button>
-            {term && checks.length > 0 && <Text dimColor>↵ details</Text>}
-          </Box>
+        {/* columnGap, not gap: gap also spaces wrapped lines. Narrow, the counts wrap under the title. */}
+        <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" columnGap={2}>
+          {line(headerRow(checks))}
+          {line(tally(checks))}
         </Box>
-        {term && line('rule', rule)}
-        {checks.length === 0 && (
-          <Box marginTop={1}><Text dimColor>Nothing checked yet. Run the quick checks to start.</Text></Box>
-        )}
-        {sections(checks).map(sec => (
-          <Box key={`sec:${sec.title}`} flexDirection="column" marginTop={1}>
-            <Text bold dimColor={sec.title === 'Passing'}>{`${sec.title} (${sec.checks.length})`}</Text>
-            {sec.checks.flatMap(c => [
-              <Button key={`row:${c.tool}`} plain onPress={() => void update($, opened, t => (t === c.tool ? null : c.tool))}>
-                {segs(Text, checkRow(c, last!.scannedAt, cols, nameW), noColor)}
-              </Button>,
-              ...(open === c.tool ? itemRows(c, cols).map((row, i) => line(`item:${c.tool}:${i}`, row)) : []),
-            ])}
-          </Box>
-        ))}
-        {notRun.length > 0 && (
-          <Box key="notrun" flexDirection="column" marginTop={1}>
-            <Text bold dimColor>{`Not run yet (${notRun.length})`}</Text>
-            {notRunRows(notRun, cols).map((row, i) => line(`n${i}`, row))}
-          </Box>
-        )}
+        {rows.map(r => r.press
+          ? <Button key={r.key} plain onPress={toggle(r.press)}>{segs(Text, r.row, noColor)}</Button>
+          : <Text key={r.key}>{segs(Text, r.row, noColor)}</Text>)}
+        {/* Keys last, as Claude Code's own dialogs put them; a pane opened with focus scrolls, and hotkeys work clipped */}
+        <Box flexDirection="row" flexWrap="wrap" columnGap={3} marginTop={1} paddingLeft={2}>
+          {/* plain + hotkey: the engine draws "c: label" on the terminal, a bare button elsewhere */}
+          <Button key="check" plain hotkey="c" onPress={run('agentex:check')}>Run quick checks</Button>
+          <Button key="health" plain hotkey="h" onPress={run('agentex:health')}>What to fix next</Button>
+          {term && checks.length > 0 && <Text dimColor>↵ details</Text>}
+        </Box>
       </Box>
     )
   })

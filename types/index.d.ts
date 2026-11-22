@@ -29,6 +29,8 @@ declare module 'claude-code' {
       health: Health | null
       /** The health pane row whose items are shown, by tool name, or null. */
       opened: string | null
+      /** The health pane lists each passing check, not just "✓ n passing". */
+      showPassing: boolean
     }
   }
 }
