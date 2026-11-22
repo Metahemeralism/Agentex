@@ -10,9 +10,13 @@ export const EXPECTED = [
   'settings', 'consistency', 'figures', 'arxiv-html', 'review',
 ]
 const RANK: Record<CheckStatus, number> = { fail: 0, warn: 1, ok: 2 }
-// Glyph and word carry the status; colour only repeats it (Okabe-Ito vermillion, orange, bluish green).
+// Glyph and word carry the status; colour only repeats it, from the person's Claude Code theme.
 const GLYPH: Record<CheckStatus, string> = { fail: '✗', warn: '!', ok: '✓' }
-const COLOR: Record<CheckStatus, string> = { fail: '#D55E00', warn: '#E69F00', ok: '#009E73' }
+const COLOR: Record<CheckStatus, string> = { fail: 'error', warn: 'warning', ok: 'success' }
+// Claude Code's own tree under a tool call: the first child on a ⎿ branch, the rest indented to match.
+const BRANCH = '  ⎿  '
+const INDENT = ' '.repeat(BRANCH.length)
+export const PASSING = 'passing' // the folded "✓ n passing" row's key
 // What a person reads; status files keep the short tool ids.
 export const LABEL: Record<string, string> = {
   build: 'Build', preflight: 'Submission rules', citations: 'Citations', 'cite-claims': 'Cited claims',
@@ -74,7 +78,7 @@ export function newestPerTool(checks: Check[]): Check[] {
 }
 
 export const sortChecks = (checks: Check[]) =>
-  [...checks].sort((a, b) => RANK[a.status] - RANK[b.status] || a.tool.localeCompare(b.tool))
+  [...checks].sort((a, b) => RANK[a.status] - RANK[b.status] || label(a.tool).localeCompare(label(b.tool)))
 
 export const missing = (checks: Check[]) => EXPECTED.filter(t => !checks.some(c => c.tool === t))
 
@@ -84,35 +88,60 @@ export function age(ms: number | null): string {
   return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`
 }
 
-/** The pane's title and the rule under it. No tally beside it: each section heading already counts its checks. */
-export function headerRows(cols = 80): [Row, Row] {
+/** "⏺ AgenTeX · paper health", the ⏺ coloured by the worst result as Claude Code colours a finished tool call. */
+export function headerRow(checks: Check[]): Row {
+  const worst = sortChecks(checks)[0]?.status
   return [
-    [{ text: 'Agen', color: BLUE, bold: true }, { text: 'TeX', bold: true }, { text: '  Paper health', bold: true }],
-    [{ text: '─'.repeat(Math.max(0, cols)), dim: true }],
+    { text: '⏺ ', color: worst && COLOR[worst], dim: !worst },
+    { text: 'Agen', color: BLUE, bold: true }, { text: 'TeX', bold: true }, { text: ' · paper health' },
   ]
+}
+
+/** "✗ 2  ! 1  ✓ 6  · 4": the counts beside the header, zeros left out; empty before anything ran. */
+export function tally(checks: Check[]): Row {
+  const parts: Row = (['fail', 'warn', 'ok'] as const).flatMap(s => {
+    const n = checks.filter(c => c.status === s).length
+    return n ? [{ text: `${GLYPH[s]} ${n}`, color: COLOR[s] }] : []
+  })
+  const notRun = missing(checks).length
+  if (checks.length && notRun) parts.push({ text: `· ${notRun}`, dim: true })
+  return parts.flatMap((p, i) => (i ? [{ text: '  ' }, p] : [p]))
 }
 
 /** The name column's width for these rows: the longest name shown plus two spaces, so short names leave the summary room. */
 export const nameWidth = (checks: Check[]) => Math.max(0, ...checks.map(c => label(c.tool).length)) + 2
 
-/** Checks grouped for the pane: what needs attention first, then what passes; empty groups are left out. */
-export function sections(checks: Check[]): { title: string; checks: Check[] }[] {
-  const sorted = sortChecks(checks)
-  return [
-    { title: 'Needs attention', checks: sorted.filter(c => c.status !== 'ok') },
-    { title: 'Passing', checks: sorted.filter(c => c.status === 'ok') },
-  ].filter(s => s.checks.length)
-}
+export type TreeRow = { key: string; row: Row; press?: string } // press: the tool whose items it opens, or PASSING
 
-/** Checks with no result yet, as one dim list wrapped to `cols` (a column per name took a line each when narrow). */
-export function notRunRows(tools: string[], cols: number): Row[] {
-  const lines: string[] = []
-  for (const name of tools.map(label)) {
-    const last = lines.length - 1
-    if (last >= 0 && 2 + lines[last]!.length + 3 + name.length <= cols) lines[last] += ` · ${name}`
-    else lines.push(name)
+/**
+ * The tree under the header: what needs attention, worst first; the passing checks folded into one row unless
+ * `showPassing`; then one dim line naming what never ran. `opened` is the check whose file:line items show.
+ */
+export function treeRows(
+  checks: Check[], now: number, cols: number,
+  { opened = null, showPassing = false, hints = false }: { opened?: string | null; showPassing?: boolean; hints?: boolean } = {},
+): TreeRow[] {
+  const sorted = sortChecks(checks)
+  const problems = sorted.filter(c => c.status !== 'ok')
+  const passing = sorted.filter(c => c.status === 'ok')
+  const notRun = missing(checks)
+  const w = cols - BRANCH.length
+  const nameW = nameWidth(showPassing ? sorted : problems)
+  const out: TreeRow[] = []
+  const add = (c: Check) => {
+    out.push({ key: `row:${c.tool}`, row: checkRow(c, now, w, nameW), press: c.tool })
+    if (opened === c.tool) out.push(...itemRows(c, w).map((row, i) => ({ key: `item:${c.tool}:${i}`, row })))
   }
-  return lines.map(l => [{ text: '  ' + l, dim: true }])
+  if (!checks.length) out.push({ key: 'empty', row: [{ text: 'Nothing checked yet. Run the quick checks to start.', dim: true }] })
+  problems.forEach(add)
+  if (passing.length) {
+    const hint: Row = hints ? [{ text: showPassing ? '  ↵ to hide' : '  ↵ to show', dim: true }] : []
+    out.push({ key: PASSING, press: PASSING, row: [{ text: '✓ ', color: COLOR.ok }, { text: `${passing.length} passing` }, ...hint] })
+    if (showPassing) passing.forEach(add)
+  }
+  if (checks.length && notRun.length)
+    out.push({ key: 'notrun', row: [{ text: clip(`· ${notRun.length} not run: ${notRun.map(label).join(', ')}`, w), dim: true }] })
+  return out.map((r, i) => ({ ...r, row: [{ text: i ? INDENT : BRANCH, dim: true }, ...r.row] }))
 }
 
 /**
@@ -143,16 +172,17 @@ export function itemRows(c: Check, cols: number): Row[] {
 
 /** The whole view as plain text: what `/agentex` prints where no surface draws panes. */
 export function plainText(checks: Check[], now: number, cols = 80): string {
-  const notRun = missing(checks)
-  const nameW = nameWidth(checks)
+  const str = (r: Row) => r.map(s => s.text).join('')
+  const head = headerRow(checks)
+  const right = tally(checks)
+  const gap = cols - str(head).length - str(right).length
   const rows: Row[] = [
-    ...headerRows(cols),
-    ...sections(checks).flatMap(s => [[], [{ text: `${s.title} (${s.checks.length})` }], ...s.checks.map(c => checkRow(c, now, cols, nameW))]),
-    ...(notRun.length ? [[], [{ text: `Not run yet (${notRun.length})` }], ...notRunRows(notRun, cols)] : []),
+    gap >= 2 ? [...head, { text: ' '.repeat(gap) }, ...right] : head, // too narrow for the counts: the tree says them
+    ...treeRows(checks, now, cols, { showPassing: true }).map(r => r.row),
     [],
-    [{ text: '/agentex:check runs the quick checks · /agentex:health says what to fix next' }],
+    [{ text: '  /agentex:check runs the quick checks · /agentex:health says what to fix next' }],
   ]
-  return rows.map(r => r.map(s => s.text).join('').trimEnd()).join('\n')
+  return rows.map(r => str(r).trimEnd()).join('\n')
 }
 
 /** The status line under the prompt, or undefined (cleared) while nothing needs attention. */
